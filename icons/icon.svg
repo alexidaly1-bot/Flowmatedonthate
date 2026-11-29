@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#5B2A86"/>
+  <!-- photo card -->
+  <rect x="140" y="118" width="210" height="262" rx="26" fill="#FFFFFF"/>
+  <!-- warped grid lines (reshaping) -->
+  <g fill="none" stroke="#5B2A86" stroke-width="14" stroke-linecap="round">
+    <path d="M196 160 C 176 220, 176 280, 196 338"/>
+    <path d="M245 160 C 225 220, 225 280, 245 338" opacity="0.35"/>
+    <path d="M294 160 C 330 220, 330 280, 294 338"/>
+  </g>
+  <!-- brush badge -->
+  <circle cx="352" cy="352" r="68" fill="#5B2A86"/>
+  <circle cx="352" cy="352" r="56" fill="#F2709C"/>
+  <circle cx="352" cy="352" r="30" fill="none" stroke="#FFFFFF" stroke-width="7" opacity="0.55"/>
+  <circle cx="352" cy="352" r="13" fill="#FFFFFF"/>
+</svg>
