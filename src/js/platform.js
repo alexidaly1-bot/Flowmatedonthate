@@ -129,7 +129,8 @@
     const cfg = readAiSettings();
     const A = window.FMAnthropic;
     if (!cfg || typeof A !== 'function') return null;
-    const client = new A({ apiKey: cfg.key, dangerouslyAllowBrowser: true, maxRetries: 2 });
+    // Long plans can take minutes, so allow up to 15 min per attempt, retried once.
+    const client = new A({ apiKey: cfg.key, dangerouslyAllowBrowser: true, maxRetries: 1, timeout: 15 * 60 * 1000 });
 
     async function sample(input, opts) {
       opts = opts || {};
@@ -140,22 +141,40 @@
         model: cfg.model,
         max_tokens: 64000,
         output_config: { effort: 'medium' },
+        // Stream a short summary of Claude's thinking, so there is visible activity
+        // (and the stall watchdog below sees events) while it plans.
+        thinking: { type: 'adaptive', display: 'summarized' },
         messages: [{ role: 'user', content }],
       };
       const fb = AI_MODELS[cfg.model].fallbacks;
       if (fb) { params.betas = ['server-side-fallback-2026-07-01']; params.fallbacks = fb; }
+      // Stall watchdog: if nothing arrives for FM_AI_IDLE_MS (default 2 min), give up
+      // with a clear message instead of spinning forever.
+      const idleMs = Number(window.FM_AI_IDLE_MS) || 120000;
+      const status = window.FMAIStatus = { phase: 'sending', since: Date.now(), last: Date.now() };
+      let stalled = false, timer = null, stream = null;
       try {
-        const stream = client.beta.messages.stream(params, { signal: opts.signal });
-        if (typeof opts.onText === 'function') {
-          stream.on('text', (delta, snapshot) => { try { opts.onText({ text: snapshot }); } catch (e) {} });
-        }
+        stream = client.beta.messages.stream(params, { signal: opts.signal });
+        stream.on('streamEvent', () => { status.last = Date.now(); });
+        stream.on('thinking', () => { status.phase = 'thinking'; });
+        stream.on('text', (delta, snapshot) => {
+          status.phase = 'writing';
+          if (typeof opts.onText === 'function') { try { opts.onText({ text: snapshot }); } catch (e) {} }
+        });
+        timer = setInterval(() => {
+          if (Date.now() - status.last > idleMs) { stalled = true; clearInterval(timer); try { stream.abort(); } catch (e) {} }
+        }, Math.min(5000, idleMs / 4));
         const msg = await stream.finalMessage();
         if (msg.stop_reason === 'refusal') throw { code: 'refused', message: 'refused' };
         const text = msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
         if (!text.trim()) throw { code: 'empty_completion', message: 'empty_completion' };
         return { text };
       } catch (e) {
+        if (stalled) throw { code: 'stalled', message: 'stalled' };
         throw aiError(e, A);
+      } finally {
+        clearInterval(timer);
+        status.phase = 'done';
       }
     }
     sample.json = async (prompt, opts) => {

@@ -23,12 +23,13 @@ def sse(text, stop='end_turn'):
           ('message_stop',{"type":"message_stop"})]
     return ''.join(f'event: {e}\ndata: {json.dumps(d)}\n\n' for e,d in ev)
 
-R={};errs=[];reqs=[];mode={'v':'ok'}
+R={};errs=[];reqs=[];mode={'v':'ok'};hung=[]
 def handle(route):
     rq=route.request
     if rq.method=='OPTIONS':return route.fulfill(status=204,headers=CORS)
     reqs.append({'headers':rq.all_headers(),'body':json.loads(rq.post_data or '{}')})
     m=mode['v']
+    if m=='hang':hung.append(route);return   # never answer: the stall watchdog must give up
     if m=='401':return route.fulfill(status=401,headers={**CORS,'content-type':'application/json'},body=json.dumps({"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}))
     if m=='credit':return route.fulfill(status=400,headers={**CORS,'content-type':'application/json'},body=json.dumps({"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}))
     if m=='refusal':return route.fulfill(status=200,headers={**CORS,'content-type':'text/event-stream'},body=sse('',stop='refusal'))
@@ -71,6 +72,7 @@ with sync_playwright() as pw:
     R['request_browser_header']=rq['headers'].get('anthropic-dangerous-direct-browser-access')=='true'
     R['request_fallbacks']=bd.get('fallbacks')=='default' and 'server-side-fallback-2026-07-01' in rq['headers'].get('anthropic-beta','')
     R['request_streams']=bd.get('stream') is True
+    R['request_thinking_summarized']=bd.get('thinking')=={'type':'adaptive','display':'summarized'}
     R['request_has_map']='pg_goodtogo' in bd['messages'][0]['content'][-1]['text']
     R['sa_result']=pg.evaluate("AI.state==='result'&&AI.res.options.length>0")
     pg.locator('input[name=sa-opt][value="0"]').check();pg.wait_for_timeout(150)
@@ -88,6 +90,18 @@ with sync_playwright() as pw:
     R['err_invalid_json']=code('notjson')=='invalid_json'
     mode['v']='ok'
     R['err_cancelled']=pg.evaluate("(async()=>{const c=new AbortController();const p=AI.sample.json('x',{signal:c.signal});c.abort();try{await p;return false}catch(e){return e.code==='cancelled'}})()")
+    # Stalled request: the watchdog gives up with a clear message, and the timer shows meanwhile.
+    pg.evaluate("window.FM_AI_IDLE_MS=2500")
+    mode['v']='hang'
+    pg.evaluate("closeModal&&closeModal()");pg.click('#saBtn');pg.wait_for_timeout(150)
+    pg.fill('#sa-in','something big');pg.click('[data-act=sa-go]');pg.wait_for_timeout(1600)
+    R['timer_shows']=pg.evaluate("/Sending · \\d+ s/.test((document.querySelector('#sa-elapsed')||{}).textContent||'')")
+    pg.wait_for_function("AI.state!=='thinking'",timeout=15000)
+    R['stall_message']=pg.evaluate("AI.err===AI_ERR.stalled")
+    for r in hung:
+        try:r.abort()
+        except Exception:pass
+    mode['v']='ok';pg.evaluate("window.FM_AI_IDLE_MS=0")
     R['messages_exist']=pg.evaluate("!!(AI_ERR.bad_key&&AI_ERR.no_credit)")
 
     # 5. The key stays out of project data and exports.

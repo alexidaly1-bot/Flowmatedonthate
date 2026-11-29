@@ -31,3 +31,20 @@ function aiKeyModal(){
     ]});
 }
 Object.assign(ACT,{'ai-key':()=>aiKeyModal()});
+
+// ---------- Show that Smart Action is still working ----------
+// Big requests can think for minutes before any text arrives, so show elapsed
+// time and what Claude is doing, instead of a spinner that looks stuck.
+AI_ERR.stalled='Claude stopped responding. Check your internet, then try again. Asking for less at once also helps.';
+const AIWAIT={t0:0};
+function aiWaitText(){
+  const s=Math.round((Date.now()-AIWAIT.t0)/1000),m=Math.floor(s/60),t=m?`${m} min ${s%60} s`:`${s} s`;
+  const ph=(window.FMAIStatus&&window.FMAIStatus.phase)||'sending';
+  const what=ph==='thinking'?'Claude is thinking':ph==='writing'?'Claude is writing':'Sending';
+  return `${what} · ${t}${s>=60?'. Big requests can take a few minutes. Tap Stop to cancel.':''}`;
+}
+setInterval(()=>{
+  if(AI.state!=='thinking'){AIWAIT.t0=0;return}
+  if(!AIWAIT.t0)AIWAIT.t0=Date.now();
+  const el=$('#sa-elapsed');if(el)el.textContent=aiWaitText();
+},1000);
